@@ -1,0 +1,88 @@
+// ######################################################################
+// # 1. CONSTRAINTS DE INTEGRIDADE (Otimização e Unicidade)
+// # Cria restrições de unicidade para as chaves principais.
+// ######################################################################
+
+CREATE CONSTRAINT pessoa_id IF NOT EXISTS FOR (p:Pessoa) REQUIRE p.idUsuario IS UNIQUE;
+CREATE CONSTRAINT post_id IF NOT EXISTS FOR (o:Post) REQUIRE o.idPost IS UNIQUE;
+CREATE CONSTRAINT assunto_nome IF NOT EXISTS FOR (a:Assunto) REQUIRE a.nome IS UNIQUE;
+
+
+// ######################################################################
+// # 2. POPULAÇÃO DE DADOS DE EXEMPLO (USANDO MERGE)
+// # O MERGE garante que os dados sejam criados apenas uma vez.
+// ######################################################################
+
+// 2.1. Usuários
+MERGE (a:Pessoa {idUsuario: 1, nome: 'Alice', cidade: 'Sao Paulo'});
+MERGE (b:Pessoa {idUsuario: 2, nome: 'Bob', cidade: 'Sao Paulo'});
+MERGE (c:Pessoa {idUsuario: 3, nome: 'Carol', cidade: 'Rio de Janeiro'});
+
+// 2.2. Assuntos (Tópicos/Tags)
+MERGE (s1:Assunto {nome: 'Tecnologia'});
+MERGE (s2:Assunto {nome: 'Viagem'});
+MERGE (s3:Assunto {nome: 'Financas'});
+
+// 2.3. Relacionamentos de Amizade (Mútuos)
+MATCH (a:Pessoa {nome: 'Alice'}), (b:Pessoa {nome: 'Bob'})
+MERGE (a)-[:AMIGO_DE {dataInicio: date('2024-01-01')}]->(b)
+MERGE (b)-[:AMIGO_DE {dataInicio: date('2024-01-01')}]->(a); // Amizade Mútua
+
+MATCH (b:Pessoa {nome: 'Bob'}), (c:Pessoa {nome: 'Carol'})
+MERGE (b)-[:AMIGO_DE {dataInicio: date('2024-03-15')}]->(c)
+MERGE (c)-[:AMIGO_DE {dataInicio: date('2024-03-15')}]->(b);
+
+// 2.4. Postagens e Interações
+// Alice posta sobre Tecnologia
+MERGE (p1:Post {idPost: 101, mensagem: 'Neo4j é o futuro da análise de dados!', dataPublicacao: datetime('2025-11-15T10:00:00')})
+MATCH (a:Pessoa {nome: 'Alice'}), (s1:Assunto {nome: 'Tecnologia'})
+MERGE (a)-[:POSTOU {timestamp: datetime('2025-11-15T10:00:00')}]->(p1)
+MERGE (p1)-[:SOBRE]->(s1);
+
+// Bob curte o post de Alice
+MATCH (b:Pessoa {nome: 'Bob'}), (p1:Post {idPost: 101})
+MERGE (b)-[:CURTIU {timestamp: datetime('2025-11-15T10:05:00')}]->(p1);
+
+// Carol posta sobre Viagem
+MERGE (p2:Post {idPost: 102, mensagem: 'Próxima parada: RJ! Alguma dica?', dataPublicacao: datetime('2025-11-16T12:00:00')})
+MATCH (c:Pessoa {nome: 'Carol'}), (s2:Assunto {nome: 'Viagem'})
+MERGE (c)-[:POSTOU {timestamp: datetime('2025-11-16T12:00:00')}]->(p2)
+MERGE (p2)-[:SOBRE]->(s2);
+
+// Alice curte o post de Carol
+MATCH (a:Pessoa {nome: 'Alice'}), (p2:Post {idPost: 102})
+MERGE (a)-[:CURTIU {timestamp: datetime('2025-11-16T13:00:00')}]->(p2);
+
+
+// ######################################################################
+// # 3. CONSULTAS CYPHERS DE FUNCIONALIDADES
+// # Estas consultas demonstram a funcionalidade da rede social.
+// ######################################################################
+
+// 3.1. Encontrar Amigos de Amigos (Recomendação de Amizade - 2 passos)
+// Encontra pessoas conectadas a 2 passos de distância que Alice não conhece diretamente.
+MATCH (alice:Pessoa {nome: 'Alice'})-[:AMIGO_DE]->(amigo)-[:AMIGO_DE]->(sugestao)
+WHERE NOT (alice)-[:AMIGO_DE]->(sugestao)
+AND alice <> sugestao
+RETURN DISTINCT sugestao.nome AS RecomendacaoAmizade, sugestao.cidade AS Cidade
+LIMIT 5;
+
+// 3.2. Encontrar Postagens de Amigos
+// Busca por todas as postagens feitas pelos amigos diretos de Bob.
+MATCH (bob:Pessoa {nome: 'Bob'})-[:AMIGO_DE]->(amigo)-[:POSTOU]->(post:Post)
+RETURN amigo.nome AS Autor, post.mensagem AS Postagem, post.dataPublicacao
+ORDER BY post.dataPublicacao DESC;
+
+// 3.3. Encontrar Tópicos Populares entre Amigos
+// Encontra o Assunto mais popular (mais curtido) entre os amigos de Bob.
+MATCH (bob:Pessoa {nome: 'Bob'})-[:AMIGO_DE]->(amigo)-[:CURTIU]->(post:Post)-[:SOBRE]->(assunto:Assunto)
+WITH assunto, COUNT(post) AS totalCurtidas
+RETURN assunto.nome AS AssuntoPopular, totalCurtidas
+ORDER BY totalCurtidas DESC
+LIMIT 1;
+
+// 3.4. Análise de Conexão (Triangulação)
+// Encontra qual tópico (Assunto) Alice e Carol têm em comum, através de um post curtido.
+MATCH (p1:Pessoa {nome: 'Alice'})-[:CURTIU]->(post:Post)<-[:CURTIU]-(p2:Pessoa {nome: 'Carol'})
+MATCH (post)-[:SOBRE]->(assunto:Assunto)
+RETURN DISTINCT assunto.nome AS AssuntoEmComum, post.mensagem AS PostagemDeReferencia;
